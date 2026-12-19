@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import os
-from typing import Optional
+from typing import Callable, Optional
 
 import flet as ft
 
@@ -12,6 +11,7 @@ from .screens.login import LoginScreen
 from .screens.onboarding import MandatoryResetScreen, RecoveryDisplayScreen, V1UpgradeScreen
 from .screens.vault_view import VaultScreen
 from .state import APP_TITLE, AppState
+from .theme import DARK, IS_WINDOWS_DESKTOP, LIGHT, UI_FONT_WINDOWS
 
 
 def main(page: ft.Page) -> None:
@@ -22,24 +22,37 @@ def main(page: ft.Page) -> None:
     page.padding = 0
     page.spacing = 0
 
-    # 桌面端使用仿宋字体（Windows）；移动端沿用系统默认无衬线字体
-    if os.name == "nt" and not os.environ.get("FLET_APP_STORAGE_DATA"):
-        page.theme = ft.Theme(font_family="FangSong")
-        page.dark_theme = ft.Theme(font_family="FangSong")
+    # Windows 桌面端采用现代清晰无衬线字体；移动端沿用系统默认无衬线字体
+    if IS_WINDOWS_DESKTOP:
         try:
-            page.window.width = 1140
-            page.window.height = 720
+            page.theme = ft.Theme(font_family=UI_FONT_WINDOWS, color_scheme_seed=LIGHT.primary)
+            page.dark_theme = ft.Theme(font_family=UI_FONT_WINDOWS, color_scheme_seed=DARK.primary)
+        except Exception:
+            page.theme = ft.Theme(font_family=UI_FONT_WINDOWS)
+            page.dark_theme = ft.Theme(font_family=UI_FONT_WINDOWS)
+        try:
+            page.window.width = 1200
+            page.window.height = 760
             page.window.min_width = 360
             page.window.min_height = 540
+        except Exception:
+            pass
+    else:
+        try:
+            page.theme = ft.Theme(color_scheme_seed=LIGHT.primary)
+            page.dark_theme = ft.Theme(color_scheme_seed=DARK.primary)
         except Exception:
             pass
 
     state.apply_theme()
 
     vault_screen: Optional[VaultScreen] = None
+    active_resize_cb: Optional[Callable[[], None]] = None
     running = True
 
-    def _set_view(ctrl: ft.Control) -> None:
+    def _set_view(ctrl: ft.Control, on_resize: Optional[Callable[[], None]] = None) -> None:
+        nonlocal active_resize_cb
+        active_resize_cb = on_resize
         page.controls.clear()
         page.add(ctrl)
         page.update()
@@ -61,9 +74,11 @@ def main(page: ft.Page) -> None:
                 keyfile_note=kf_note,
             ),
         )
-        _set_view(screen.build())
+        _set_view(screen.build(), on_resize=screen.on_resize)
 
     def _show_recovery_display(title: str, subtitle: str, recovery_key: str, keyfile_note: str = "") -> None:
+        nonlocal vault_screen
+        vault_screen = None
         screen = RecoveryDisplayScreen(
             state,
             title=title,
@@ -75,6 +90,8 @@ def main(page: ft.Page) -> None:
         _set_view(screen.build())
 
     def _show_v1_upgrade() -> None:
+        nonlocal vault_screen
+        vault_screen = None
         screen = V1UpgradeScreen(
             state,
             on_upgraded=lambda new_rk, kf_note: _show_recovery_display(
@@ -88,6 +105,8 @@ def main(page: ft.Page) -> None:
         _set_view(screen.build())
 
     def _show_mandatory_reset() -> None:
+        nonlocal vault_screen
+        vault_screen = None
         screen = MandatoryResetScreen(
             state,
             on_reset_done=lambda new_rk, kf_note: _show_recovery_display(
@@ -113,29 +132,36 @@ def main(page: ft.Page) -> None:
             ),
             on_theme_changed=lambda: _show_vault(),
         )
-        _set_view(vault_screen.build())
+        _set_view(vault_screen.build(), on_resize=vault_screen._render_layout)
 
     # 响应式窗口尺寸变化
     def _on_resize(_e) -> None:
-        if vault_screen is not None:
-            vault_screen._render_layout()
+        if active_resize_cb is not None:
+            active_resize_cb()
 
     page.on_resize = _on_resize
 
-    # 键盘快捷键（Windows 桌面）+ Esc 返回
+    # 桌面快捷键 + Esc/返回键导航
     def _on_keyboard(e: ft.KeyboardEvent) -> None:
         if vault_screen is None:
             return
         state.touch_activity()
         key = (e.key or "").lower()
-        if e.ctrl and key == "f":
+        ctrl = bool(getattr(e, "ctrl", False) or getattr(e, "meta", False))
+        if ctrl and key == "f":
             vault_screen.focus_search()
-        elif e.ctrl and key == "n":
+        elif ctrl and key == "n":
             vault_screen.open_new_entry()
-        elif e.ctrl and key == "l":
+        elif ctrl and key == "s":
+            vault_screen.save_if_editing()
+        elif ctrl and key == "e":
+            vault_screen.edit_selected()
+        elif ctrl and key == "g":
+            vault_screen.open_generator()
+        elif ctrl and key == "l":
             _show_login()
-        elif key == "escape":
-            vault_screen.handle_back()
+        elif key in ("escape", "go back"):
+            vault_screen.handle_escape()
 
     page.on_keyboard_event = _on_keyboard
 

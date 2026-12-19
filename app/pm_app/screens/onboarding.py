@@ -6,13 +6,21 @@
 
 from __future__ import annotations
 
-from typing import Callable, Optional
+from typing import Callable
 
 import flet as ft
 
 from pm_core import crypto
 from ..state import AppState
-from ..theme import MONO_FONT, card, pill, wrap_checkbox
+from ..theme import (
+    MONO_FONT,
+    card,
+    focus_control,
+    is_narrow,
+    pill,
+    responsive_width,
+    wrap_checkbox,
+)
 from .dialogs import build_qr_widget
 
 
@@ -38,12 +46,14 @@ class RecoveryDisplayScreen:
 
     def build(self) -> ft.Control:
         pal = self.state.palette()
+        narrow = is_narrow(self.state.page)
+
         proceed_btn = ft.FilledButton(
             "进入密码库",
             icon=ft.Icons.ARROW_FORWARD,
             disabled=True,
             on_click=lambda _e: self.on_continue(),
-            height=44,
+            height=48,
         )
 
         def _toggle(_e) -> None:
@@ -63,7 +73,7 @@ class RecoveryDisplayScreen:
                 [
                     ft.Icon(ft.Icons.WARNING_AMBER_ROUNDED, color=pal.warning, size=22),
                     ft.Text(
-                        "重要：建议手抄记在纸上，或存放在手机/离线安全位置。此一次性恢复码用过一次即自动作废，关闭此页后不会再次显示。",
+                        "重要：建议手抄记在纸上，或存放在离线安全位置。此一次性恢复码用过一次即自动作废，关闭此页后不会再次显示。",
                         size=12,
                         color=pal.text,
                         expand=True,
@@ -84,7 +94,7 @@ class RecoveryDisplayScreen:
                     ft.Text(
                         self.recovery_key,
                         font_family=MONO_FONT,
-                        size=18,
+                        size=15 if narrow else 18,
                         weight=ft.FontWeight.BOLD,
                         color=pal.primary,
                         selectable=True,
@@ -95,7 +105,10 @@ class RecoveryDisplayScreen:
                             ft.OutlinedButton(
                                 "复制恢复码",
                                 icon=ft.Icons.COPY,
-                                on_click=lambda _e: self.state.copy_text(self.recovery_key, "一次性恢复码", is_secret=True),
+                                on_click=lambda _e: self.state.copy_text(
+                                    self.recovery_key, "一次性恢复码", is_secret=True
+                                ),
+                                height=42,
                             ),
                         ],
                         alignment=ft.MainAxisAlignment.CENTER,
@@ -110,14 +123,21 @@ class RecoveryDisplayScreen:
         )
 
         body_controls: list[ft.Control] = [
-            ft.Row([ft.Icon(ft.Icons.VERIFIED_USER, color=pal.primary, size=28), ft.Text(self.title, size=20, weight=ft.FontWeight.BOLD, color=pal.text, expand=True)], spacing=10),
+            ft.Row(
+                [
+                    ft.Icon(ft.Icons.VERIFIED_USER, color=pal.primary, size=26),
+                    ft.Text(self.title, size=18 if narrow else 20, weight=ft.FontWeight.BOLD, color=pal.text, expand=True),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
             ft.Text(self.subtitle, size=13, color=pal.text_muted),
             warn_banner,
             code_box,
             build_qr_widget(
                 self.recovery_key,
                 pal,
-                size=165,
+                size=150 if narrow else 170,
                 on_copy=None,
             ),
         ]
@@ -130,19 +150,28 @@ class RecoveryDisplayScreen:
                     bgcolor=pal.surface_alt,
                 )
             )
-        body_controls.extend([confirm_row, ft.Row([proceed_btn], alignment=ft.MainAxisAlignment.END)])
+        body_controls.extend([confirm_row, proceed_btn])
 
         return ft.SafeArea(
             expand=True,
             content=ft.Container(
                 expand=True,
                 alignment=ft.Alignment(0, 0),
-                padding=ft.Padding.symmetric(horizontal=20, vertical=24),
+                padding=ft.Padding.symmetric(horizontal=16, vertical=20),
                 content=ft.Column(
                     [
                         ft.Container(
-                            width=520,
-                            content=card(ft.Column(body_controls, spacing=14, horizontal_alignment=ft.CrossAxisAlignment.STRETCH), pal, padding=24),
+                            width=responsive_width(self.state.page, 520, margin=32),
+                            content=card(
+                                ft.Column(
+                                    body_controls,
+                                    spacing=14,
+                                    horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
+                                ),
+                                pal,
+                                padding=18 if narrow else 24,
+                                elevated=True,
+                            ),
                         )
                     ],
                     scroll=ft.ScrollMode.AUTO,
@@ -168,17 +197,39 @@ class MandatoryResetScreen:
 
     def build(self) -> ft.Control:
         pal = self.state.palette()
+        narrow = is_narrow(self.state.page)
         vault = self.state.vault
         assert vault is not None
 
-        new_pw = ft.TextField(label="设置新的主密码", password=True, can_reveal_password=True, autofocus=True)
-        cfm_pw = ft.TextField(label="再次确认新主密码", password=True, can_reveal_password=True)
+        new_pw = ft.TextField(label="设置新的主密码", password=True, can_reveal_password=True, autofocus=True, dense=True)
+        cfm_pw = ft.TextField(label="再次确认新主密码", password=True, can_reveal_password=True, dense=True)
+        st_bar = ft.ProgressBar(value=0.0, color=pal.border, bgcolor=pal.surface_alt, height=4, visible=False)
+        st_txt = ft.Text("", size=12, color=pal.text_muted, visible=False)
         use_kf, use_kf_row = wrap_checkbox(
             "同时生成/更新本机密钥文件（推荐：允许好记短密码且抗离线穷举）",
             value=True,
             pal=pal,
         )
         err_txt = ft.Text("", size=12, color=pal.danger)
+
+        def _on_pw_change(_e) -> None:
+            val = new_pw.value or ""
+            if not val:
+                st_bar.visible = False
+                st_txt.visible = False
+            else:
+                st = crypto.password_strength(val)
+                colors = [pal.danger, pal.danger, pal.warning, pal.success, pal.success]
+                st_bar.visible = True
+                st_txt.visible = True
+                st_bar.value = max(0.12, (st["score"] + 1) / 5.0)
+                st_bar.color = colors[st["score"]]
+                st_txt.value = f"新主密码强度：{st['label']}（约 {st['entropy']} bit）"
+                st_txt.color = colors[st["score"]]
+            if self.state.page:
+                self.state.page.update()
+
+        new_pw.on_change = _on_pw_change
 
         def _submit(_e=None) -> None:
             pw1 = new_pw.value or ""
@@ -209,6 +260,7 @@ class MandatoryResetScreen:
             self.state.active_keyfile_bytes = kf_bytes
             self.on_reset_done(new_rk, kf_note)
 
+        new_pw.on_submit = lambda _e: focus_control(self.state.page, cfm_pw)
         cfm_pw.on_submit = _submit
 
         return ft.SafeArea(
@@ -216,41 +268,44 @@ class MandatoryResetScreen:
             content=ft.Container(
                 expand=True,
                 alignment=ft.Alignment(0, 0),
-                padding=ft.Padding.symmetric(horizontal=20, vertical=24),
+                padding=ft.Padding.symmetric(horizontal=16, vertical=20),
                 content=ft.Column(
                     [
                         ft.Container(
-                            width=460,
+                            width=responsive_width(self.state.page, 460, margin=32),
                             content=card(
                                 ft.Column(
                                     [
                                         ft.Row([pill("一次性兜底登入", pal.warning, pal.warning_soft)]),
-                                        ft.Text("请立即重设主密码", size=22, weight=ft.FontWeight.BOLD, color=pal.text),
+                                        ft.Text("请立即重设主密码", size=20 if narrow else 22, weight=ft.FontWeight.BOLD, color=pal.text),
                                         ft.Text(
                                             "您刚使用一次性恢复码解开了密码库。为了保证安全，必须先重设主密码；完成后旧恢复码将立即作废，并自动为您生成全新的一次性恢复码。",
                                             size=13,
                                             color=pal.text_muted,
                                         ),
                                         new_pw,
+                                        st_bar,
+                                        st_txt,
                                         cfm_pw,
                                         use_kf_row,
                                         err_txt,
+                                        ft.FilledButton(
+                                            "确认重设并生成新恢复码",
+                                            icon=ft.Icons.LOCK_RESET,
+                                            on_click=_submit,
+                                            height=48,
+                                        ),
                                         ft.Row(
-                                            [
-                                                ft.TextButton("取消并锁定", on_click=lambda _e: self.on_cancel()),
-                                                ft.FilledButton("确认重设并生成新恢复码", icon=ft.Icons.LOCK_RESET, on_click=_submit, height=44),
-                                            ],
-                                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                            wrap=True,
-                                            spacing=8,
-                                            run_spacing=8,
+                                            [ft.TextButton("取消并锁定", on_click=lambda _e: self.on_cancel())],
+                                            alignment=ft.MainAxisAlignment.CENTER,
                                         ),
                                     ],
-                                    spacing=14,
+                                    spacing=12,
                                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                                 ),
                                 pal,
-                                padding=24,
+                                padding=18 if narrow else 24,
+                                elevated=True,
                             ),
                         )
                     ],
@@ -277,6 +332,7 @@ class V1UpgradeScreen:
 
     def build(self) -> ft.Control:
         pal = self.state.palette()
+        narrow = is_narrow(self.state.page)
         vault = self.state.vault
         assert vault is not None
 
@@ -310,21 +366,23 @@ class V1UpgradeScreen:
             self.state.active_master_password_hint = None
             self.on_upgraded(new_rk, kf_note)
 
+        vname_tf.on_submit = _upgrade
+
         return ft.SafeArea(
             expand=True,
             content=ft.Container(
                 expand=True,
                 alignment=ft.Alignment(0, 0),
-                padding=ft.Padding.symmetric(horizontal=20, vertical=24),
+                padding=ft.Padding.symmetric(horizontal=16, vertical=20),
                 content=ft.Column(
                     [
                         ft.Container(
-                            width=480,
+                            width=responsive_width(self.state.page, 480, margin=32),
                             content=card(
                                 ft.Column(
                                     [
                                         ft.Row([pill("旧版密码库升级", pal.primary, pal.primary_soft)]),
-                                        ft.Text("检测到旧版（v1）密码库", size=22, weight=ft.FontWeight.BOLD, color=pal.text),
+                                        ft.Text("检测到旧版（v1）密码库", size=20 if narrow else 22, weight=ft.FontWeight.BOLD, color=pal.text),
                                         ft.Text(
                                             f"已成功解开 {len(vault.active_credentials())} 条账号数据。继续后将自动转换为新版格式（原文件会自动保留一份 .v1.bak 备份），并为您重新生成全新的一次性恢复码。",
                                             size=13,
@@ -333,22 +391,23 @@ class V1UpgradeScreen:
                                         vname_tf,
                                         use_kf_row,
                                         err_txt,
+                                        ft.FilledButton(
+                                            "升级为新版并生成恢复码",
+                                            icon=ft.Icons.UPGRADE,
+                                            on_click=_upgrade,
+                                            height=48,
+                                        ),
                                         ft.Row(
-                                            [
-                                                ft.TextButton("暂不升级", on_click=lambda _e: self.on_cancel()),
-                                                ft.FilledButton("升级为新版并生成恢复码", icon=ft.Icons.UPGRADE, on_click=_upgrade, height=44),
-                                            ],
-                                            alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
-                                            wrap=True,
-                                            spacing=8,
-                                            run_spacing=8,
+                                            [ft.TextButton("暂不升级", on_click=lambda _e: self.on_cancel())],
+                                            alignment=ft.MainAxisAlignment.CENTER,
                                         ),
                                     ],
-                                    spacing=14,
+                                    spacing=12,
                                     horizontal_alignment=ft.CrossAxisAlignment.STRETCH,
                                 ),
                                 pal,
-                                padding=24,
+                                padding=18 if narrow else 24,
+                                elevated=True,
                             ),
                         )
                     ],

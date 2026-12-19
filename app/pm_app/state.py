@@ -7,7 +7,7 @@ import platform
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import flet as ft
 
@@ -98,6 +98,7 @@ class AppState:
 
         self._clip_timer: Optional[threading.Timer] = None
         self._last_copied_secret: Optional[str] = None
+        self._active_snackbar: Optional[ft.SnackBar] = None
 
     # ------------------------------------------------------------ 主题与设置
     def palette(self) -> Palette:
@@ -182,9 +183,13 @@ class AppState:
         sec = max(0, int(self.settings.get("clipboard_clear_seconds", 20)))
         if is_secret and sec > 0:
             self._schedule_clipboard_clear(text, sec)
-            self.toast(f"已复制{label}（{sec} 秒后自动清空剪贴板）")
+            self.toast(
+                f"已复制{label} · {sec} 秒后自动清空剪贴板",
+                icon=ft.Icons.CONTENT_COPY,
+                duration=3000,
+            )
         else:
-            self.toast(f"已复制{label}")
+            self.toast(f"已复制{label}", icon=ft.Icons.CONTENT_COPY)
 
     def _schedule_clipboard_clear(self, copied: str, delay_sec: int) -> None:
         if self._clip_timer is not None:
@@ -202,18 +207,50 @@ class AppState:
         self._clip_timer.start()
 
     # ------------------------------------------------------------ 提示与锁定
-    def toast(self, message: str, *, error: bool = False) -> None:
+    def toast(
+        self,
+        message: str,
+        *,
+        error: bool = False,
+        icon: Optional[str] = None,
+        duration: int = 2400,
+    ) -> None:
         if self.page is None:
             return
         pal = self.palette()
-        sb = ft.SnackBar(
-            content=ft.Text(message, color="#FFFFFF", size=13),
-            bgcolor=pal.danger if error else "#0F172A",
-            duration=2600,
-        )
+        ic_name = icon or (ft.Icons.ERROR_OUTLINE if error else ft.Icons.CHECK_CIRCLE_OUTLINE)
+        sb_kwargs: Dict[str, Any] = {
+            "content": ft.Row(
+                [
+                    ft.Icon(ic_name, color="#FFFFFF", size=18),
+                    ft.Text(message, color="#FFFFFF", size=13, expand=True),
+                ],
+                spacing=10,
+                vertical_alignment=ft.CrossAxisAlignment.CENTER,
+            ),
+            "bgcolor": pal.danger if error else "#1E293B",
+            "duration": duration,
+        }
+        behavior_enum = getattr(ft, "SnackBarBehavior", None)
+        if behavior_enum is not None and hasattr(behavior_enum, "FLOATING"):
+            sb_kwargs["behavior"] = behavior_enum.FLOATING
+
+        # 清理旧的 SnackBar，防止 overlay 无限堆积
+        if self._active_snackbar is not None and self._active_snackbar in self.page.overlay:
+            try:
+                self._active_snackbar.open = False
+                self.page.overlay.remove(self._active_snackbar)
+            except Exception:
+                pass
+
+        sb = ft.SnackBar(**sb_kwargs)
+        self._active_snackbar = sb
         self.page.overlay.append(sb)
         sb.open = True
-        self.page.update()
+        try:
+            self.page.update()
+        except Exception:
+            pass
 
     def lock(self) -> None:
         if self._clip_timer is not None:
